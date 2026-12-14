@@ -10,3 +10,6 @@
 ^\.github$
 ^\.DS_Store$
 ^CLAUDE\.md$
+^\.claude$
+^MEMORY\.md$
+^memory$
