@@ -38,9 +38,11 @@ Passos da atualização (feitos assim na 3.3.3 → 3.3.4, 2026-08-31):
   build, remover `docs/CLAUDE.{md,html}` e tirar as entradas de `docs/sitemap.xml` e
   `docs/search.json` antes do push (aconteceu em 2026-10-27; ficou ~min no ar).
 
-## Estado (2026-10-27)
+## Estado (2026-12-14)
 
-v1.1.1 (rapidfuzz-cpp v3.3.4) aceita no CRAN, publicada em 2026-08-31 — 13 plataformas,
-todas OK. Site pkgdown reconstruído em 2026-10-27 (data da release no news + ORCIDs).
-Upstream continua na v3.3.4; nada a atualizar. **Nenhuma pendência em aberto** — retomar
-quando o workflow check-upstream abrir issue de release nova, ou surgir bug/feature.
+No CRAN: v1.1.1 (rapidfuzz-cpp v3.3.4), publicada em 2026-08-31.
+Working tree: **v1.2.0 preparada, não commitada nem submetida** — rapidfuzz-cpp v3.4.0
+(pula a 3.3.5; resolve a issue #1), `R CMD check --as-cran` limpo (só o NOTE do HTML Tidy),
+resultados idênticos aos da 3.3.4 em teste de regressão, `docs/` regenerado. Pendente:
+commit + push, submissão ao CRAN (`devtools::submit_cran()`) e fechar a issue #1.
+A v3.4.0 liga um backend SIMD NEON em arm64 (macOS M-series) — caminho novo de código.

@@ -1,8 +1,8 @@
 Package: RapidFuzz
 Type: Package
 Title: String Similarity Computation Using 'RapidFuzz'
-Version: 1.1.1
-Date: 2026-08-31
+Version: 1.2.0
+Date: 2026-12-14
 Authors@R: c(
             person("André", "Leite", email = "leite@castlab.org", role = c("aut", "cre"),
                    comment = c(ORCID = "0000-0002-4718-9766")),
@@ -26,7 +26,7 @@ Authors@R: c(
 Description: R bindings to 'rapidfuzz-cpp', the 'C++' string matching library of the 'RapidFuzz' project by Max Bachmann <https://github.com/rapidfuzz/rapidfuzz-cpp>, whose headers are bundled with the package. Provides a high-performance interface for calculating string similarities and distances, giving 'R' users access to its algorithms for fuzzy matching and text analysis. Supported metrics include Levenshtein, Damerau-Levenshtein, Hamming, Jaro, Jaro-Winkler, Longest Common Subsequence (LCS), Optimal String Alignment (OSA), Indel, Prefix, and Postfix distances and similarities, as well as multiple fuzzy matching ratios. This is an independent binding, not affiliated with or endorsed by the 'RapidFuzz' project.
 URL: <https://github.com/StrategicProjects/RapidFuzz>, <https://strategicprojects.github.io/RapidFuzz/>
 Note:
-    This package makes use of the 'RapidFuzz' source code (v3.3.4) created by Max Bachmann and Adam Cohen (<https://github.com/rapidfuzz/rapidfuzz-cpp>). 
+    This package makes use of the 'RapidFuzz' source code (v3.4.0) created by Max Bachmann and Adam Cohen (<https://github.com/rapidfuzz/rapidfuzz-cpp>). 
 Copyright: The bundled 'rapidfuzz-cpp' headers (src/rapidfuzz) are copyright
     (c) Max Bachmann and, in part, copyright (c) 2011 Adam Cohen, and are
     distributed under the MIT license; their notice is reproduced in

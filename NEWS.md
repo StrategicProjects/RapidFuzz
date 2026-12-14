@@ -1,4 +1,16 @@
-# RapidFuzz (development version)
+# RapidFuzz 1.2.0
+
+## Minor Changes
+
+* Updated the bundled `rapidfuzz-cpp` C++ library from v3.3.4 to **v3.4.0**
+  (upstream releases 3.3.5 and 3.4.0):
+    - Fixed a negative shift in Levenshtein that caused undefined behavior.
+    - Fixed strict aliasing violations in the SIMD vectors.
+    - Fixed issues with the score cutoff calculation for Jaro and Jaro-Winkler.
+    - `partial_ratio` now uses a semi-local LCS, with O(N²) instead of O(N³)
+      runtime.
+    - Improved performance for non-`char` string types and added a SIMD
+      backend for ARM NEON.
 
 * **Credit.** The package is an R binding to
   [rapidfuzz-cpp](https://github.com/rapidfuzz/rapidfuzz-cpp) by Max Bachmann,

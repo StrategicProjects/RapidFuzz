@@ -81,6 +81,8 @@ void osa_hyrroe2003_simd(Range<size_t*> scores, const detail::BlockPatternMatchV
 {
 #    ifdef RAPIDFUZZ_AVX2
     using namespace simd_avx2;
+#    elif defined(RAPIDFUZZ_NEON)
+    using namespace simd_neon;
 #    else
     using namespace simd_sse2;
 #    endif
@@ -103,7 +105,7 @@ void osa_hyrroe2003_simd(Range<size_t*> scores, const detail::BlockPatternMatchV
         alignas(alignment) std::array<VecType, vec_width> currDist_;
         unroll<size_t, vec_width>(
             [&](size_t i) { currDist_[i] = static_cast<VecType>(s1_lengths[result_index + i]); });
-        native_simd<VecType> currDist(reinterpret_cast<uint64_t*>(currDist_.data()));
+        native_simd<VecType> currDist(currDist_.data());
         /* mask used when computing D[m,j] in the paper 10^(m-1) */
         alignas(alignment) std::array<VecType, vec_width> mask_;
         unroll<size_t, vec_width>([&](size_t i) {
@@ -112,14 +114,11 @@ void osa_hyrroe2003_simd(Range<size_t*> scores, const detail::BlockPatternMatchV
             else
                 mask_[i] = static_cast<VecType>(UINT64_C(1) << (s1_lengths[result_index + i] - 1));
         });
-        native_simd<VecType> mask(reinterpret_cast<uint64_t*>(mask_.data()));
+        native_simd<VecType> mask(mask_.data());
 
         for (const auto& ch : s2) {
             /* Step 1: Computing D0 */
-            alignas(alignment) std::array<uint64_t, vecs> stored;
-            unroll<size_t, vecs>([&](size_t i) { stored[i] = block.get(cur_vec + i, ch); });
-
-            native_simd<VecType> PM_j(stored.data());
+            native_simd<VecType> PM_j(block.get_row(cur_vec, ch));
             auto TR = (andnot(PM_j, D0) << 1) & PM_j_old;
             D0 = (((PM_j & VP) + VP) ^ VP) | PM_j | VN;
             D0 = D0 | TR;
@@ -144,31 +143,18 @@ void osa_hyrroe2003_simd(Range<size_t*> scores, const detail::BlockPatternMatchV
         alignas(alignment) std::array<VecType, vec_width> distances;
         currDist.store(distances.data());
 
-        unroll<size_t, vec_width>([&](size_t i) {
-            size_t score = 0;
-            /* strings of length 0 are not handled correctly */
-            if (s1_lengths[result_index] == 0) {
-                score = s2.size();
-            }
-            /* calculate score under consideration of wraparounds in parallel counter */
-            else {
-                RAPIDFUZZ_IF_CONSTEXPR (std::numeric_limits<VecType>::max() <
-                                        std::numeric_limits<size_t>::max())
-                {
-                    size_t min_dist = abs_diff(s1_lengths[result_index], s2.size());
-                    size_t wraparound_score = static_cast<size_t>(std::numeric_limits<VecType>::max()) + 1;
-
-                    score = (min_dist / wraparound_score) * wraparound_score;
-                    VecType remainder = static_cast<VecType>(min_dist % wraparound_score);
-
-                    if (distances[i] < remainder) score += wraparound_score;
-                }
-
-                score += distances[i];
-            }
+        /* the counters store the distance modulo 2^bits. It lies in [min_dist, min_dist + len1] and len1
+         * always fits into VecType, so it can be restored from min_dist. Empty strings are not handled by the
+         * counters */
+        for (size_t i = 0; i < vec_width; ++i) {
+            size_t len1 = s1_lengths[result_index];
+            size_t min_dist = abs_diff(len1, s2.size());
+            size_t score = len1 ? min_dist + static_cast<size_t>(static_cast<VecType>(
+                                                 distances[i] - static_cast<VecType>(min_dist)))
+                                : s2.size();
             scores[result_index] = (score <= score_cutoff) ? score : score_cutoff + 1;
             result_index++;
-        });
+        }
     }
 }
 #endif
@@ -177,6 +163,9 @@ template <typename InputIt1, typename InputIt2>
 size_t osa_hyrroe2003_block(const BlockPatternMatchVector& PM, const Range<InputIt1>& s1,
                             const Range<InputIt2>& s2, size_t max = std::numeric_limits<size_t>::max())
 {
+    static constexpr bool extended_ascii_only =
+        BlockPatternMatchVector::extended_ascii_only<iter_value_t<InputIt2>>();
+
     struct Row {
         uint64_t VP;
         uint64_t VN;
@@ -201,7 +190,10 @@ size_t osa_hyrroe2003_block(const BlockPatternMatchVector& PM, const Range<Input
         uint64_t HP_carry = 1;
         uint64_t HN_carry = 0;
 
+        const uint64_t* PM_row = PM.get_row(0, *iter_s2);
         for (size_t word = 0; word < words; word++) {
+            if (!extended_ascii_only && word != 0 && word % BlockPatternMatchVector::group_size == 0)
+                PM_row = PM.get_row(word, *iter_s2);
             /* retrieve bit vectors from last iterations */
             uint64_t VN = old_vecs[word + 1].VN;
             uint64_t VP = old_vecs[word + 1].VP;
@@ -214,7 +206,7 @@ size_t osa_hyrroe2003_block(const BlockPatternMatchVector& PM, const Range<Input
             /* PM of last word */
             uint64_t PM_last = new_vecs[word].PM;
 
-            uint64_t PM_j = PM.get(word, *iter_s2);
+            uint64_t PM_j = *PM_row++;
             uint64_t X = PM_j;
             uint64_t TR = ((((~D0) & X) << 1) | (((~D0_last) & PM_last) >> 63)) & PM_j_old;
 

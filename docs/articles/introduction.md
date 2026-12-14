@@ -2,7 +2,7 @@
 
 \
 [`library`](https://rdrr.io/r/base/library.html)`(``RapidFuzz``)`\
-`#> ``RapidFuzz`` v1.1.1 - High-performance string matching powered by rapidfuzz-cpp v3.3.4`
+`#> ``RapidFuzz`` v1.2.0 - High-performance string matching powered by rapidfuzz-cpp v3.4.0`
 
 ## Overview
 
@@ -349,7 +349,7 @@ R alternatives for string matching tasks.
 `)`\
 `#>        method time_1000_calls`\
 `#> 1   RapidFuzz           0.003`\
-`#> 2 base::adist           0.037`
+`#> 2 base::adist           0.035`
 
 ------------------------------------------------------------------------
 

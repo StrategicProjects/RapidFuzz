@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">RapidFuzz</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Released version">1.1.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Released version">1.2.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -36,10 +36,21 @@
     </div>
 
     <div class="section level2">
-<h2 class="pkg-version" data-toc-text="development version" id="rapidfuzz-development-version">RapidFuzz (development version)<a class="anchor" aria-label="anchor" href="#rapidfuzz-development-version"></a></h2>
-<ul><li>
+<h2 class="pkg-version" data-toc-text="1.2.0" id="rapidfuzz-120">RapidFuzz 1.2.0<a class="anchor" aria-label="anchor" href="#rapidfuzz-120"></a></h2>
+<div class="section level3">
+<h3 id="minor-changes-1-2-0">Minor Changes<a class="anchor" aria-label="anchor" href="#minor-changes-1-2-0"></a></h3>
+<ul><li>Updated the bundled <code>rapidfuzz-cpp</code> C++ library from v3.3.4 to <strong>v3.4.0</strong> (upstream releases 3.3.5 and 3.4.0):
+<ul><li>Fixed a negative shift in Levenshtein that caused undefined behavior.</li>
+<li>Fixed strict aliasing violations in the SIMD vectors.</li>
+<li>Fixed issues with the score cutoff calculation for Jaro and Jaro-Winkler.</li>
+<li>
+<code>partial_ratio</code> now uses a semi-local LCS, with O(N²) instead of O(N³) runtime.</li>
+<li>Improved performance for non-<code>char</code> string types and added a SIMD backend for ARM NEON.</li>
+</ul></li>
+<li>
 <strong>Credit.</strong> The package is an R binding to <a href="https://github.com/rapidfuzz/rapidfuzz-cpp" class="external-link">rapidfuzz-cpp</a> by Max Bachmann, whose headers it bundles. Max Bachmann and Adam Cohen are now listed as copyright holders (<code>cph</code>) in <code>Authors@R</code>; the rapidfuzz-cpp MIT license notice ships in <code>inst/COPYRIGHTS</code>; the <code>LICENSE</code> copyright holder now reads “RapidFuzz (R package) authors”; and the description, README and website state the lineage and that the package is not affiliated with or endorsed by the RapidFuzz project. The README no longer embeds the upstream project’s logo.</li>
 </ul></div>
+</div>
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="1.1.1" id="rapidfuzz-111">RapidFuzz 1.1.1<a class="anchor" aria-label="anchor" href="#rapidfuzz-111"></a></h2><p class="text-muted">CRAN release: 2026-08-31</p>
 <div class="section level3">

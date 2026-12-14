@@ -131,6 +131,27 @@ static inline FlaggedCharsWord flag_similar_characters_word(const PM_Vec& PM,
     return flagged;
 }
 
+/**
+ * the words of T_j are read in order, so the row of T_j only has to be fetched again at the start of a group.
+ * row_word is the word PM_row points to. 1 byte characters are read using get, which generates better code on
+ * gcc
+ */
+template <typename CharT>
+static inline uint64_t jaro_get_word(const BlockPatternMatchVector& PM, CharT T_j, size_t word,
+                                     size_t& row_word, const uint64_t*& PM_row)
+{
+    RAPIDFUZZ_IF_CONSTEXPR (BlockPatternMatchVector::extended_ascii_only<CharT>()) {
+        return PM.get(word, T_j);
+    }
+    else {
+        if (word != row_word && word % BlockPatternMatchVector::group_size == 0) {
+            PM_row = PM.get_row(word, T_j);
+            row_word = word;
+        }
+        return PM_row[word - row_word];
+    }
+}
+
 template <typename CharT>
 static inline void flag_similar_characters_step(const BlockPatternMatchVector& PM, CharT T_j,
                                                 FlaggedCharsMultiword& flagged, size_t j,
@@ -140,10 +161,13 @@ static inline void flag_similar_characters_step(const BlockPatternMatchVector& P
     size_t j_pos = j % 64;
     size_t word = BoundMask.empty_words;
     size_t last_word = word + BoundMask.words;
+    size_t row_word = word;
+    const uint64_t* PM_row =
+        BlockPatternMatchVector::extended_ascii_only<CharT>() ? nullptr : PM.get_row(word, T_j);
 
     if (BoundMask.words == 1) {
-        uint64_t PM_j =
-            PM.get(word, T_j) & BoundMask.last_mask & BoundMask.first_mask & (~flagged.P_flag[word]);
+        uint64_t PM_j = jaro_get_word(PM, T_j, word, row_word, PM_row) & BoundMask.last_mask &
+                        BoundMask.first_mask & (~flagged.P_flag[word]);
 
         flagged.P_flag[word] |= blsi(PM_j);
         flagged.T_flag[j_word] |= static_cast<uint64_t>(PM_j != 0) << j_pos;
@@ -151,7 +175,8 @@ static inline void flag_similar_characters_step(const BlockPatternMatchVector& P
     }
 
     if (BoundMask.first_mask) {
-        uint64_t PM_j = PM.get(word, T_j) & BoundMask.first_mask & (~flagged.P_flag[word]);
+        uint64_t PM_j =
+            jaro_get_word(PM, T_j, word, row_word, PM_row) & BoundMask.first_mask & (~flagged.P_flag[word]);
 
         if (PM_j) {
             flagged.P_flag[word] |= blsi(PM_j);
@@ -161,7 +186,8 @@ static inline void flag_similar_characters_step(const BlockPatternMatchVector& P
         word++;
     }
 
-    /* unroll for better performance on long sequences when access is fast */
+    /* unroll for better performance on long sequences when access is fast. PM_row stays valid afterwards,
+     * since the row of these characters covers all blocks */
     if (T_j >= 0 && T_j < 256) {
         for (; word + 3 < last_word - 1; word += 4) {
             uint64_t PM_j[4];
@@ -193,7 +219,7 @@ static inline void flag_similar_characters_step(const BlockPatternMatchVector& P
     }
 
     for (; word < last_word - 1; ++word) {
-        uint64_t PM_j = PM.get(word, T_j) & (~flagged.P_flag[word]);
+        uint64_t PM_j = jaro_get_word(PM, T_j, word, row_word, PM_row) & (~flagged.P_flag[word]);
 
         if (PM_j) {
             flagged.P_flag[word] |= blsi(PM_j);
@@ -203,7 +229,8 @@ static inline void flag_similar_characters_step(const BlockPatternMatchVector& P
     }
 
     if (BoundMask.last_mask) {
-        uint64_t PM_j = PM.get(word, T_j) & BoundMask.last_mask & (~flagged.P_flag[word]);
+        uint64_t PM_j =
+            jaro_get_word(PM, T_j, word, row_word, PM_row) & BoundMask.last_mask & (~flagged.P_flag[word]);
 
         flagged.P_flag[word] |= blsi(PM_j);
         flagged.T_flag[j_word] |= static_cast<uint64_t>(PM_j != 0) << j_pos;
@@ -466,17 +493,21 @@ template <typename VecType, typename InputIt, int _lto_hack = RAPIDFUZZ_LTO_HACK
 static inline auto jaro_similarity_prepare_bound_short_s2(const VecType* s1_lengths, Range<InputIt>& s2)
 #    ifdef RAPIDFUZZ_AVX2
     -> JaroSimilaritySimdBounds<simd_avx2::native_simd<VecType>>
+#    elif defined(RAPIDFUZZ_NEON)
+    -> JaroSimilaritySimdBounds<simd_neon::native_simd<VecType>>
 #    else
     -> JaroSimilaritySimdBounds<simd_sse2::native_simd<VecType>>
 #    endif
 {
 #    ifdef RAPIDFUZZ_AVX2
     using namespace simd_avx2;
+#    elif defined(RAPIDFUZZ_NEON)
+    using namespace simd_neon;
 #    else
     using namespace simd_sse2;
 #    endif
 
-#    ifndef RAPIDFUZZ_AVX2
+#    if !defined(RAPIDFUZZ_AVX2) && !defined(RAPIDFUZZ_NEON)
     static constexpr size_t alignment = native_simd<VecType>::alignment;
 #    endif
     static constexpr size_t vec_width = native_simd<VecType>::size;
@@ -490,11 +521,11 @@ static inline auto jaro_similarity_prepare_bound_short_s2(const VecType* s1_leng
     for (size_t i = 0; i < vec_width; ++i)
         if (s1_lengths[i] > maxLen) maxLen = s1_lengths[i];
 
-#    ifdef RAPIDFUZZ_AVX2
+#    if defined(RAPIDFUZZ_AVX2) || defined(RAPIDFUZZ_NEON)
     native_simd<VecType> zero(VecType(0));
     native_simd<VecType> one(1);
 
-    native_simd<VecType> s1_lengths_simd(reinterpret_cast<const uint64_t*>(s1_lengths));
+    native_simd<VecType> s1_lengths_simd(s1_lengths);
     native_simd<VecType> s2_length_simd(static_cast<VecType>(s2.size()));
 
     // we always know that the number does not exceed 64, so we can operate on smaller vectors if this
@@ -508,10 +539,6 @@ static inline auto jaro_similarity_prepare_bound_short_s2(const VecType* s1_leng
     // expensive for 8 / 16 bit since it has to be emulated maybe there is a better solution
     bounds.boundMaskSize = sllv(one, boundSizes << 1) - one;
     bounds.boundMask = sllv(one, boundSizes + one) - one;
-
-    bounds.maxBound = (s2.size() > maxLen) ? s2.size() : maxLen;
-    bounds.maxBound /= 2;
-    if (bounds.maxBound > 0) bounds.maxBound--;
 #    else
     alignas(alignment) std::array<VecType, vec_width> boundMaskSize_;
     alignas(alignment) std::array<VecType, vec_width> boundMask_;
@@ -520,15 +547,15 @@ static inline auto jaro_similarity_prepare_bound_short_s2(const VecType* s1_leng
     for (size_t i = 0; i < vec_width; ++i) {
         size_t Bound = jaro_bounds(static_cast<size_t>(s1_lengths[i]), s2.size());
 
-        if (Bound > bounds.maxBound) bounds.maxBound = Bound;
-
         boundMaskSize_[i] = bit_mask_lsb<VecType>(2 * Bound);
         boundMask_[i] = bit_mask_lsb<VecType>(Bound + 1);
     }
 
-    bounds.boundMaskSize = native_simd<VecType>(reinterpret_cast<uint64_t*>(boundMaskSize_.data()));
-    bounds.boundMask = native_simd<VecType>(reinterpret_cast<uint64_t*>(boundMask_.data()));
+    bounds.boundMaskSize = native_simd<VecType>(boundMaskSize_.data());
+    bounds.boundMask = native_simd<VecType>(boundMask_.data());
 #    endif
+
+    bounds.maxBound = jaro_bounds(static_cast<size_t>(maxLen), s2.size());
 
     size_t lastRelevantChar = static_cast<size_t>(maxLen) + bounds.maxBound;
     if (s2.size() > lastRelevantChar) s2.remove_suffix(s2.size() - lastRelevantChar);
@@ -540,12 +567,16 @@ template <typename VecType, typename InputIt, int _lto_hack = RAPIDFUZZ_LTO_HACK
 static inline auto jaro_similarity_prepare_bound_long_s2(const VecType* s1_lengths, Range<InputIt>& s2)
 #    ifdef RAPIDFUZZ_AVX2
     -> JaroSimilaritySimdBounds<simd_avx2::native_simd<VecType>>
+#    elif defined(RAPIDFUZZ_NEON)
+    -> JaroSimilaritySimdBounds<simd_neon::native_simd<VecType>>
 #    else
     -> JaroSimilaritySimdBounds<simd_sse2::native_simd<VecType>>
 #    endif
 {
 #    ifdef RAPIDFUZZ_AVX2
     using namespace simd_avx2;
+#    elif defined(RAPIDFUZZ_NEON)
+    using namespace simd_neon;
 #    else
     using namespace simd_sse2;
 #    endif
@@ -578,6 +609,8 @@ jaro_similarity_simd_long_s2(Range<double*> scores, const detail::BlockPatternMa
 {
 #    ifdef RAPIDFUZZ_AVX2
     using namespace simd_avx2;
+#    elif defined(RAPIDFUZZ_NEON)
+    using namespace simd_neon;
 #    else
     using namespace simd_sse2;
 #    endif
@@ -631,9 +664,7 @@ jaro_similarity_simd_long_s2(Range<double*> scores, const detail::BlockPatternMa
         // the first bit inside boundMask is no longer set
         size_t j = 0;
         for (; j < std::min(bounds.maxBound, s2_cur.size()); ++j) {
-            alignas(alignment) std::array<uint64_t, vecs> stored;
-            unroll<size_t, vecs>([&](size_t i) { stored[i] = block.get(cur_vec + i, s2_cur[j]); });
-            native_simd<VecType> X(stored.data());
+            native_simd<VecType> X(block.get_row(cur_vec, s2_cur[j]));
             native_simd<VecType> PM_j = andnot(X & bounds.boundMask, P_flag);
 
             P_flag |= blsi(PM_j);
@@ -645,9 +676,7 @@ jaro_similarity_simd_long_s2(Range<double*> scores, const detail::BlockPatternMa
         }
 
         for (; j < s2_cur.size(); ++j) {
-            alignas(alignment) std::array<uint64_t, vecs> stored;
-            unroll<size_t, vecs>([&](size_t i) { stored[i] = block.get(cur_vec + i, s2_cur[j]); });
-            native_simd<VecType> X(stored.data());
+            native_simd<VecType> X(block.get_row(cur_vec, s2_cur[j]));
             native_simd<VecType> PM_j = andnot(X & bounds.boundMask, P_flag);
 
             P_flag |= blsi(PM_j);
@@ -719,6 +748,8 @@ jaro_similarity_simd_short_s2(Range<double*> scores, const detail::BlockPatternM
 {
 #    ifdef RAPIDFUZZ_AVX2
     using namespace simd_avx2;
+#    elif defined(RAPIDFUZZ_NEON)
+    using namespace simd_neon;
 #    else
     using namespace simd_sse2;
 #    endif
@@ -748,9 +779,7 @@ jaro_similarity_simd_short_s2(Range<double*> scores, const detail::BlockPatternM
         // the first bit inside boundMask is no longer set
         size_t j = 0;
         for (; j < std::min(bounds.maxBound, s2_cur.size()); ++j) {
-            alignas(alignment) std::array<uint64_t, vecs> stored;
-            unroll<size_t, vecs>([&](size_t i) { stored[i] = block.get(cur_vec + i, s2_cur[j]); });
-            native_simd<VecType> X(stored.data());
+            native_simd<VecType> X(block.get_row(cur_vec, s2_cur[j]));
             native_simd<VecType> PM_j = andnot(X & bounds.boundMask, P_flag);
 
             P_flag |= blsi(PM_j);
@@ -761,9 +790,7 @@ jaro_similarity_simd_short_s2(Range<double*> scores, const detail::BlockPatternM
         }
 
         for (; j < s2_cur.size(); ++j) {
-            alignas(alignment) std::array<uint64_t, vecs> stored;
-            unroll<size_t, vecs>([&](size_t i) { stored[i] = block.get(cur_vec + i, s2_cur[j]); });
-            native_simd<VecType> X(stored.data());
+            native_simd<VecType> X(block.get_row(cur_vec, s2_cur[j]));
             native_simd<VecType> PM_j = andnot(X & bounds.boundMask, P_flag);
 
             P_flag |= blsi(PM_j);

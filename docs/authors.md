@@ -17,6 +17,9 @@
 - **Júlia Nascimento Barreto**. Author.
   [](https://orcid.org/0009-0004-2851-7770)
 
+- **Hortênsia Nunes Braz de Oliveira**. Author.
+  [](https://orcid.org/0009-0002-3638-7211)
+
 - **Max Bachmann**. Contributor, copyright holder.\
   Author of the bundled rapidfuzz-cpp library
 
@@ -27,14 +30,14 @@
 ## Citation
 
 Leite A, Vasconcelos H, Wasiliew M, Amorim C, Bezerra D, Nascimento
-Barreto J (2026). *RapidFuzz: String Similarity Computation Using
-'RapidFuzz'*. R package version 1.1.1,
+Barreto J, Nunes Braz de Oliveira H (2026). *RapidFuzz: String
+Similarity Computation Using 'RapidFuzz'*. R package version 1.2.0,
 <https://github.com/StrategicProjects/RapidFuzz>.
 
 @Manual{,\
   title = {RapidFuzz: String Similarity Computation Using 'RapidFuzz'},\
-  author = {André Leite and Hugo Vasconcelos and Marcos Wasiliew and Carlos Amorim and Diogo Bezerra and Júlia {Nascimento Barreto}},\
+  author = {André Leite and Hugo Vasconcelos and Marcos Wasiliew and Carlos Amorim and Diogo Bezerra and Júlia {Nascimento Barreto} and Hortênsia {Nunes Braz de Oliveira}},\
   year = {2026},\
-  note = {R package version 1.1.1},\
+  note = {R package version 1.2.0},\
   url = {https://github.com/StrategicProjects/RapidFuzz},\
 }

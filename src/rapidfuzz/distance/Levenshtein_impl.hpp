@@ -329,6 +329,8 @@ void levenshtein_hyrroe2003_simd(Range<size_t*> scores, const detail::BlockPatte
 {
 #    ifdef RAPIDFUZZ_AVX2
     using namespace simd_avx2;
+#    elif defined(RAPIDFUZZ_NEON)
+    using namespace simd_neon;
 #    else
     using namespace simd_sse2;
 #    endif
@@ -349,7 +351,7 @@ void levenshtein_hyrroe2003_simd(Range<size_t*> scores, const detail::BlockPatte
         alignas(alignment) std::array<VecType, vec_width> currDist_;
         unroll<size_t, vec_width>(
             [&](size_t i) { currDist_[i] = static_cast<VecType>(s1_lengths[result_index + i]); });
-        native_simd<VecType> currDist(reinterpret_cast<uint64_t*>(currDist_.data()));
+        native_simd<VecType> currDist(currDist_.data());
         /* mask used when computing D[m,j] in the paper 10^(m-1) */
         alignas(alignment) std::array<VecType, vec_width> mask_;
         unroll<size_t, vec_width>([&](size_t i) {
@@ -358,14 +360,11 @@ void levenshtein_hyrroe2003_simd(Range<size_t*> scores, const detail::BlockPatte
             else
                 mask_[i] = static_cast<VecType>(UINT64_C(1) << (s1_lengths[result_index + i] - 1));
         });
-        native_simd<VecType> mask(reinterpret_cast<uint64_t*>(mask_.data()));
+        native_simd<VecType> mask(mask_.data());
 
         for (const auto& ch : s2) {
             /* Step 1: Computing D0 */
-            alignas(alignment) std::array<uint64_t, vecs> stored;
-            unroll<size_t, vecs>([&](size_t i) { stored[i] = block.get(cur_vec + i, ch); });
-
-            native_simd<VecType> X(stored.data());
+            native_simd<VecType> X(block.get_row(cur_vec, ch));
             auto D0 = (((X & VP) + VP) ^ VP) | X | VN;
 
             /* Step 2: Computing HP and HN */
@@ -387,31 +386,18 @@ void levenshtein_hyrroe2003_simd(Range<size_t*> scores, const detail::BlockPatte
         alignas(alignment) std::array<VecType, vec_width> distances;
         currDist.store(distances.data());
 
-        unroll<size_t, vec_width>([&](size_t i) {
-            size_t score = 0;
-            /* strings of length 0 are not handled correctly */
-            if (s1_lengths[result_index] == 0) {
-                score = s2.size();
-            }
-            /* calculate score under consideration of wraparounds in parallel counter */
-            else {
-                RAPIDFUZZ_IF_CONSTEXPR (std::numeric_limits<VecType>::max() <
-                                        std::numeric_limits<size_t>::max())
-                {
-                    size_t min_dist = abs_diff(s1_lengths[result_index], s2.size());
-                    size_t wraparound_score = static_cast<size_t>(std::numeric_limits<VecType>::max()) + 1;
-
-                    score = (min_dist / wraparound_score) * wraparound_score;
-                    VecType remainder = static_cast<VecType>(min_dist % wraparound_score);
-
-                    if (distances[i] < remainder) score += wraparound_score;
-                }
-
-                score += distances[i];
-            }
+        /* the counters store the distance modulo 2^bits. It lies in [min_dist, min_dist + len1] and len1
+         * always fits into VecType, so it can be restored from min_dist. Empty strings are not handled by the
+         * counters */
+        for (size_t i = 0; i < vec_width; ++i) {
+            size_t len1 = s1_lengths[result_index];
+            size_t min_dist = abs_diff(len1, s2.size());
+            size_t score = len1 ? min_dist + static_cast<size_t>(static_cast<VecType>(
+                                                 distances[i] - static_cast<VecType>(min_dist)))
+                                : s2.size();
             scores[result_index] = (score <= score_cutoff) ? score : score_cutoff + 1;
             result_index++;
-        });
+        }
     }
 }
 #endif
@@ -420,6 +406,9 @@ template <typename InputIt1, typename InputIt2>
 size_t levenshtein_hyrroe2003_small_band(const BlockPatternMatchVector& PM, const Range<InputIt1>& s1,
                                          const Range<InputIt2>& s2, size_t max)
 {
+    static constexpr bool extended_ascii_only =
+        BlockPatternMatchVector::extended_ascii_only<iter_value_t<InputIt2>>();
+
     /* VP is set to 1^m. */
     uint64_t VP = ~UINT64_C(0) << (64 - max - 1);
     uint64_t VN = 0;
@@ -446,9 +435,14 @@ size_t levenshtein_hyrroe2003_small_band(const BlockPatternMatchVector& PM, cons
                 size_t word = static_cast<size_t>(start_pos) / 64;
                 size_t word_pos = static_cast<size_t>(start_pos) % 64;
 
-                PM_j = PM.get(word, s2[i]) >> word_pos;
+                const uint64_t* PM_row = PM.get_row(word, s2[i]);
+                PM_j = PM_row[0] >> word_pos;
 
-                if (word + 1 < words && word_pos != 0) PM_j |= PM.get(word + 1, s2[i]) << (64 - word_pos);
+                if (word + 1 < words && word_pos != 0) {
+                    bool same_row =
+                        extended_ascii_only || (word + 1) % BlockPatternMatchVector::group_size != 0;
+                    PM_j |= (same_row ? PM_row[1] : PM.get(word + 1, s2[i])) << (64 - word_pos);
+                }
             }
             uint64_t X = PM_j;
             uint64_t D0 = (((X & VP) + VP) ^ VP) | X | VN;
@@ -478,9 +472,13 @@ size_t levenshtein_hyrroe2003_small_band(const BlockPatternMatchVector& PM, cons
             size_t word = static_cast<size_t>(start_pos) / 64;
             size_t word_pos = static_cast<size_t>(start_pos) % 64;
 
-            PM_j = PM.get(word, s2[i]) >> word_pos;
+            const uint64_t* PM_row = PM.get_row(word, s2[i]);
+            PM_j = PM_row[0] >> word_pos;
 
-            if (word + 1 < words && word_pos != 0) PM_j |= PM.get(word + 1, s2[i]) << (64 - word_pos);
+            if (word + 1 < words && word_pos != 0) {
+                bool same_row = extended_ascii_only || (word + 1) % BlockPatternMatchVector::group_size != 0;
+                PM_j |= (same_row ? PM_row[1] : PM.get(word + 1, s2[i])) << (64 - word_pos);
+            }
         }
         uint64_t X = PM_j;
         uint64_t D0 = (((X & VP) + VP) ^ VP) | X | VN;
@@ -505,8 +503,8 @@ size_t levenshtein_hyrroe2003_small_band(const BlockPatternMatchVector& PM, cons
 }
 
 template <bool RecordMatrix, typename InputIt1, typename InputIt2>
-auto levenshtein_hyrroe2003_small_band(const Range<InputIt1>& s1, const Range<InputIt2>& s2,
-                                       size_t max) -> LevenshteinResult<RecordMatrix, false>
+auto levenshtein_hyrroe2003_small_band(const Range<InputIt1>& s1, const Range<InputIt2>& s2, size_t max)
+    -> LevenshteinResult<RecordMatrix, false>
 {
     assert(max <= s1.size());
     assert(max <= s2.size());
@@ -540,7 +538,10 @@ auto levenshtein_hyrroe2003_small_band(const Range<InputIt1>& s1, const Range<In
     auto iter_s1 = s1.begin();
     for (ptrdiff_t j = -static_cast<ptrdiff_t>(max); j < 0; ++iter_s1, ++j) {
         auto& x = PM[*iter_s1];
-        x.second = shr64(x.second, j - x.first) | (UINT64_C(1) << 63);
+        /* a character seen for the first time has x = {0, 0}: there are no bits to shift,
+         * and j - x.first would be a negative shift */
+        if (x.second) x.second = shr64(x.second, j - x.first);
+        x.second |= UINT64_C(1) << 63;
         x.first = j;
     }
 
@@ -644,6 +645,9 @@ auto levenshtein_hyrroe2003_block(const BlockPatternMatchVector& PM, const Range
                                   size_t stop_row = std::numeric_limits<size_t>::max())
     -> LevenshteinResult<RecordMatrix, RecordBitRow>
 {
+    static constexpr bool extended_ascii_only =
+        BlockPatternMatchVector::extended_ascii_only<iter_value_t<InputIt2>>();
+
     LevenshteinResult<RecordMatrix, RecordBitRow> res;
     if (max < abs_diff(s1.size(), s2.size())) {
         res.dist = max + 1;
@@ -696,9 +700,8 @@ auto levenshtein_hyrroe2003_block(const BlockPatternMatchVector& PM, const Range
             res_.VN.set_offset(row, static_cast<ptrdiff_t>(first_block * word_size));
         }
 
-        auto advance_block = [&](size_t word) {
+        auto advance_block = [&](size_t word, uint64_t PM_j) {
             /* Step 1: Computing D0 */
-            uint64_t PM_j = PM.get(word, *iter_s2);
             uint64_t VN = vecs[word].VN;
             uint64_t VP = vecs[word].VP;
 
@@ -741,9 +744,15 @@ auto levenshtein_hyrroe2003_block(const BlockPatternMatchVector& PM, const Range
             return (word + 1) * word_size - 1;
         };
 
+        /* 1 byte characters fetch the row once, others reload it at the start of each group */
+        const uint64_t* PM_row = extended_ascii_only ? PM.get_row(0, *iter_s2) + first_block : nullptr;
         for (size_t word = first_block; word <= last_block /* - 1*/; word++) {
+            if (!extended_ascii_only &&
+                (word == first_block || word % BlockPatternMatchVector::group_size == 0))
+                PM_row = PM.get_row(word, *iter_s2);
             /* Step 3: Computing the value D[m,j] */
-            scores[word] = static_cast<size_t>(static_cast<ptrdiff_t>(scores[word]) + advance_block(word));
+            scores[word] =
+                static_cast<size_t>(static_cast<ptrdiff_t>(scores[word]) + advance_block(word, *PM_row++));
         }
 
         max = static_cast<size_t>(
@@ -771,8 +780,9 @@ auto levenshtein_hyrroe2003_block(const BlockPatternMatchVector& PM, const Range
                 scores[last_block] = scores[last_block - 1] + chars_in_block -
                                      opt_static_cast<size_t>(HP_carry) + opt_static_cast<size_t>(HN_carry);
                 // todo probably wrong types
-                scores[last_block] = static_cast<size_t>(static_cast<ptrdiff_t>(scores[last_block]) +
-                                                         advance_block(last_block));
+                scores[last_block] =
+                    static_cast<size_t>(static_cast<ptrdiff_t>(scores[last_block]) +
+                                        advance_block(last_block, PM.get(last_block, *iter_s2)));
             }
         }
 
@@ -1121,6 +1131,7 @@ HirschbergPos find_hirschberg_pos(const Range<InputIt1>& s1, const Range<InputIt
 
         right_scores.resize(right_last_pos - right_first_pos + 1, 0);
         assume(right_scores.size() != 0);
+        assume(right_scores.data() != nullptr);
         right_scores[0] = right_row.prev_score;
 
         for (size_t i = right_first_pos; i < right_last_pos; ++i) {
