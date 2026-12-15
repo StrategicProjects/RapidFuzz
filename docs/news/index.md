@@ -2,6 +2,8 @@
 
 ## RapidFuzz 1.2.0
 
+CRAN release: 2026-12-15
+
 ### Minor Changes
 
 - Updated the bundled `rapidfuzz-cpp` C++ library from v3.3.4 to

@@ -348,8 +348,8 @@ R alternatives for string matching tasks.
 `  time_1000_calls ``=`` `[`c`](https://rdrr.io/r/base/c.html)`(``bench``[``"elapsed"``]``, ``bench_base``[``"elapsed"``]``)`\
 `)`\
 `#>        method time_1000_calls`\
-`#> 1   RapidFuzz           0.003`\
-`#> 2 base::adist           0.035`
+`#> 1   RapidFuzz           0.002`\
+`#> 2 base::adist           0.036`
 
 ------------------------------------------------------------------------
 
